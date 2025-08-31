@@ -1,0 +1,48 @@
+# --- Python cache & build ---
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+*.egg
+dist/
+build/
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+ENV/
+.conda/
+*.conda
+*.ipynb_checkpoints
+
+# --- OS / Editor junk ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# --- Data & datasets ---
+data/
+!data/README.md    # keep a placeholder if you want
+*.csv
+*.tsv
+*.json
+*.zip
+
+# --- Training outputs & logs ---
+runs/
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.log
+
+# --- Notebooks outputs ---
+*.nbconvert.ipynb
+
+# --- Cache from torch / huggingface ---
+.cache/
+torch_cache/
+transformers_cache/
