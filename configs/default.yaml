@@ -1,0 +1,116 @@
+seed: 1337
+output_dir: runs/exp001
+
+# data
+
+data:
+  sentiment_csv: "data/imdb.csv" # text,label  (pos=1, neg=0 or whatever you have)
+  cyber_csv: "data/cyber.csv" # text,label  (e.g., 0..3 if severity; start with 0/1)
+  max_rows:
+    sentiment: 5000 # try 200 headline rows for a fast check
+    cyber: 5000
+  cyber_text_col: "tweet_text"
+  cyber_label_col: "cyberbullying_type"
+  cyber_binary: true
+
+datasets:
+  imdb:
+    name: imdb
+    path: data/imdb
+    task: sentiment
+  yelp_polarity:
+    name: yelp_polarity
+    path: data/yelp
+    task: sentiment
+  cyberbullying:
+    name: cyberbullying
+    path: data/cyber
+    task: cyber
+
+# preprocessing
+preprocess:
+  lowercase: true
+  remove_digits: false
+  remove_special: false
+  remove_short: 1 # drop tokens shorter than 3
+
+  remove_stopwords: true
+  stemmer: porter
+
+# feature extraction
+features:
+  multiscale:
+    enabled: true
+    kernel_sizes: [1, 3, 5]
+    channels: 128
+  hash_vectorizer:
+    enabled: true
+    dim: 65536 # 2^16
+
+# feature selection (HPCGIO)
+hpcgio:
+  enabled: true
+  population: 30
+  generations: 30
+  bounds:
+    lower: 0.0
+    upper: 1.0
+  pco:
+    beta_const: 1.0
+    eta_const: 1.0
+    lambda_const: 1.0
+
+# model
+model:
+  embedding_dim: 300
+  hidden_size: 128
+  dropout: 0.2
+  tasks:
+    sentiment_classes: 2 # extremely positive, positive, neutral, negative, extremely negative, conflict
+    cyber_classes: 2 # binary to start; adjust if you map severity
+
+# quantum layer
+quantum:
+  enabled: true
+  backend: default.qubit
+  n_qubits: 2
+  depth: 1
+  shots: null
+
+# training
+train:
+  optimizer: adam
+  lr: 0.0005
+  batch_size: 128
+  epochs: 20
+  min_delta: 0.001
+  patience: 5
+  weight_decay: 0.0
+  output_dir: runs/imdb
+  early_stop_target: "cyber_f1" # or "avg" or "sent_f1"
+
+# search (BWKO outer loop)
+bwko:
+  population: 6 #30
+  iterations: 3 #50
+  cauchy_alpha: 1.0
+  cauchy_beta: 0.0
+  search_space:
+    log10_lr: [-4.0, -2.5]
+    dropout: [0.0, 0.4]
+    hidden_size: [64, 128]
+    batch_size: [4, 8]
+    lambda_s: [0.3, 0.7]
+    n_qubits: [2, 4]
+    depth: [1, 2]
+
+  loss:
+    lambda_s: 0.5
+
+    # log10_lr: [-5.0, -2.3]
+    # dropout: [0.0, 0.5]
+    # hidden_size: [64, 128]
+    # batch_size: [32, 64]
+    # lambda_s: [0.3, 0.7] # cyber uses 1 - lambda_s
+    # n_qubits: [2, 4]
+    # depth: [1, 2]
