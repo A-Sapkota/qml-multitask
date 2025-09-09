@@ -13,10 +13,10 @@ class HPCGIOConfig:
     lambda_const: float = 1.0
 
 class HPCGIO:
-# """Hybrid Pine Cone + Geyser Inspired Optimization for feature selection.
-# This selects an index mask over features. Fitness should return a scalar to maximize.
-# Comments cite equation numbers for traceability.
-# """
+    """Hybrid Pine Cone + Geyser Inspired Optimization for feature selection.
+    This selects an index mask over features. Fitness should return a scalar to maximize.
+    Comments cite equation numbers for traceability.
+    """
     def __init__(self, cfg: HPCGIOConfig, rng: np.random.Generator | None = None):
         self.cfg = cfg
         self.rng = rng or np.random.default_rng(1337)

@@ -33,27 +33,28 @@ def read_random_sample(csv_path, n, chunksize=5000):
     return result.reset_index(drop=True)
 
 class ToyTextDataset(Dataset):
-    def __init__(self, csv_path: str, hash_dim: int, preprocess_cfg: dict, max_rows: int | None = None):
+    def __init__(self, csv_path: str, hash_dim: int, preprocess_cfg: dict,
+                 max_rows: int | None = None, seq_len: int = 8):
         if max_rows is not None:
             df = read_random_sample(csv_path, max_rows)
         else:
             df = pd.read_csv(csv_path)
 
-        
-
         # normalize label column names/values
         if "label" not in df.columns and "sentiment" in df.columns:
             df = df.rename(columns={"sentiment": "label"})
         if df["label"].dtype == object:
-            df["label"] = df["label"].str.lower().map({"positive": 1, "pos": 1, "negative": 0, "neg": 0})
+            df["label"] = df["label"].str.lower().map({"positive": 1, "pos": 1,
+                                                       "negative": 0, "neg": 0})
 
         self.texts = df["text"].astype(str).tolist()
         self.labels = torch.tensor(df["label"].astype(int).values, dtype=torch.long)
 
         self.preproc = TextPreprocessor(preprocess_cfg)
         self.hash = HashVectorizer(hash_dim)
+        self.seq_len = int(seq_len)
 
-        # preprocess once, but DO NOT build a giant [N, D] array
+        # preprocess once (tokens only)
         self.tokens = [self.preproc(t) for t in self.texts]
 
         # stratified 80/20 split
@@ -68,49 +69,50 @@ class ToyTextDataset(Dataset):
     def __len__(self):
         return len(self.labels)
 
+    # NEW: make this a real method (was wrongly nested in __init__)
+    def _chunk_hash(self, v: np.ndarray) -> torch.Tensor:
+        T = max(1, self.seq_len)
+        D = int(v.shape[0])
+        block = int(np.ceil(D / T))
+        pad = T * block - D
+        if pad > 0:
+            v = np.pad(v, (0, pad), mode="constant")
+        return torch.from_numpy(v.reshape(T, block).astype(np.float32))  # [T, block]
+
     def _vectorize_one(self, toks) -> torch.Tensor:
-        # build a single hashed vector on the fly
         v = np.zeros(self.hash.dim, dtype=np.float32)
         for tok in toks:
             j = self.hash._index(tok)
             v[j] += 1.0
-        # shape [1, D] to match your model's [B, T, D] with T=1
-        return torch.from_numpy(v).unsqueeze(0)
+        return self._chunk_hash(v)  # [T, D_per_step]
 
     def __getitem__(self, idx):
         return self._vectorize_one(self.tokens[idx]), self.labels[idx]
 
     def split_tensors(self):
-        # materialize only the split we need (still per-sample, but we’ll build tensors now)
-        Xtr = torch.stack([self._vectorize_one(self.tokens[i]).squeeze(0) for i in self.train_idx], dim=0).unsqueeze(1)
+        Xtr = torch.stack([self._vectorize_one(self.tokens[i]) for i in self.train_idx], dim=0)  # [Ntr, T, Din]
         ytr = self.labels[self.train_idx]
-        Xval = torch.stack([self._vectorize_one(self.tokens[i]).squeeze(0) for i in self.val_idx], dim=0).unsqueeze(1)
+        Xval = torch.stack([self._vectorize_one(self.tokens[i]) for i in self.val_idx],   dim=0)  # [Nval, T, Din]
         yval = self.labels[self.val_idx]
         return Xtr, ytr, Xval, yval
     
 class CyberDataset(Dataset):
-    def __init__(self, csv_path: str, hash_dim: int, preprocess_cfg: dict, max_rows: int | None = None):
+    def __init__(self, csv_path: str, hash_dim: int, preprocess_cfg: dict,
+                 max_rows: int | None = None, seq_len: int = 8):
         if max_rows is not None:
             df = read_random_sample(csv_path, max_rows)
         else:
             df = pd.read_csv(csv_path)
 
-
         self.texts = df["tweet_text"].astype(str).tolist()
         labcol = "cyberbullying_type"
-        cats = (
-            df[labcol]
-            .astype(str).str.lower().str.strip()
-            .fillna("not_cyberbullying")
-        )
-
-        # not_cyberbullying -> 0, everything else -> 1
+        cats = df[labcol].astype(str).str.lower().str.strip().fillna("not_cyberbullying")
         y = (cats != "not_cyberbullying").astype(int).values
         self.labels = torch.tensor(y, dtype=torch.long)
 
-
         self.preproc = TextPreprocessor(preprocess_cfg)
         self.hash = HashVectorizer(hash_dim)
+        self.seq_len = int(seq_len)
         self.tokens = [self.preproc(t) for t in self.texts]
 
         # stratified 80/20 split
@@ -127,20 +129,30 @@ class CyberDataset(Dataset):
     def __len__(self):
         return len(self.labels)
 
+    # NEW: real method (not nested)
+    def _chunk_hash(self, v: np.ndarray) -> torch.Tensor:
+        T = max(1, self.seq_len)
+        D = int(v.shape[0])
+        block = int(np.ceil(D / T))
+        pad = T * block - D
+        if pad > 0:
+            v = np.pad(v, (0, pad), mode="constant")
+        return torch.from_numpy(v.reshape(T, block).astype(np.float32))  # [T, block]
+
     def _vectorize_one(self, toks) -> torch.Tensor:
         v = np.zeros(self.hash.dim, dtype=np.float32)
         for tok in toks:
             j = self.hash._index(tok)
             v[j] += 1.0
-        return torch.from_numpy(v).unsqueeze(0)  # [1,D] for T=1
+        return self._chunk_hash(v)  # [T, D_per_step]
 
     def __getitem__(self, idx):
         return self._vectorize_one(self.tokens[idx]), self.labels[idx]
 
     def split_tensors(self):
-        Xtr = torch.stack([self._vectorize_one(self.tokens[i]).squeeze(0) for i in self.train_idx], dim=0).unsqueeze(1)
+        Xtr = torch.stack([self._vectorize_one(self.tokens[i]) for i in self.train_idx], dim=0)
         ytr = self.labels[self.train_idx]
-        Xval = torch.stack([self._vectorize_one(self.tokens[i]).squeeze(0) for i in self.val_idx], dim=0).unsqueeze(1)
+        Xval = torch.stack([self._vectorize_one(self.tokens[i]) for i in self.val_idx], dim=0)
         yval = self.labels[self.val_idx]
         return Xtr, ytr, Xval, yval
 
@@ -150,92 +162,87 @@ def train_once(cfg: Dict) -> float:
     seed_everything(cfg.get("seed", 1337))
     ensure_dir(cfg.get("output_dir", "runs/exp001"))
 
-    F_dim = cfg["features"]["hash_vectorizer"]["dim"]
-    tasks = {
-        "sentiment_classes": cfg["model"]["tasks"]["sentiment_classes"],
-        "cyber_classes": cfg["model"]["tasks"]["cyber_classes"],
-    }
+    F_dim   = cfg["features"]["hash_vectorizer"]["dim"]  # hash space (full D)
+    device  = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    bs      = cfg["train"]["batch_size"]
+    seq_len = int(cfg["data"].get("seq_len", 8))  # <- only if you applied the chunking patch
+
+    # ---- Sentiment dataset ----
+    sa_csv = cfg["data"]["sentiment_csv"]
+    mr_sa  = cfg["data"].get("max_rows", {}).get("sentiment", None)
+    sa_ds  = ToyTextDataset(
+        sa_csv,
+        hash_dim=F_dim,
+        preprocess_cfg=cfg["preprocess"],
+        max_rows=mr_sa,
+        seq_len=seq_len,              # <- pass seq_len if patched
+    )
+    Xtr_s, ytr_s, Xval_s, yval_s = sa_ds.split_tensors()
+
+    # ---- Cyber dataset ----
+    cb_csv = cfg["data"]["cyber_csv"]
+    mr_cb  = cfg["data"].get("max_rows", {}).get("cyber", None)
+    cb_ds  = CyberDataset(
+        cb_csv,
+        hash_dim=F_dim,
+        preprocess_cfg=cfg["preprocess"],
+        max_rows=mr_cb,
+        seq_len=seq_len,              # <- pass seq_len if patched
+    )
+    Xtr_c, ytr_c, Xval_c, yval_c = cb_ds.split_tensors()
+
+    # --- per-time-step width must match across tasks ---
+    per_step_dim_s = int(Xtr_s.size(-1))
+    per_step_dim_c = int(Xtr_c.size(-1))
+    assert per_step_dim_s == per_step_dim_c, (
+        f"Per-step dims differ: SA={per_step_dim_s}, CB={per_step_dim_c}. "
+        "Use the same seq_len and hash_dim for both datasets."
+    )
+    per_step_dim = per_step_dim_s
+
+    # ---- Model (expects per-step width) ----
+    tasks = cfg["model"]["tasks"]
     model = HQMLBOModel(
-        input_dim=F_dim,
+        input_dim=per_step_dim,
         hidden_size=cfg["model"]["hidden_size"],
         dropout=cfg["model"]["dropout"],
         quantum_cfg=cfg["quantum"],
         tasks=tasks,
-    )
+    ).to(device)  # HQMLBOModel -> QLSTMClassifier shape contract stays the same. :contentReference[oaicite:2]{index=2}
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model.to(device)
+    # ---- DataLoaders (build once) ----
+    dl_sa = DataLoader(TensorDataset(Xtr_s, ytr_s), batch_size=bs, shuffle=True)
+    dl_cb = DataLoader(TensorDataset(Xtr_c, ytr_c), batch_size=bs, shuffle=True)
 
-    # ---- Sentiment dataset (IMDB or Yelp) ----
-    sa_csv = cfg["data"]["sentiment_csv"]
-    mr_sa = cfg["data"].get("max_rows", {}).get("sentiment", None)
-    sa_ds = ToyTextDataset(
-        sa_csv,
-        hash_dim=F_dim,
-        preprocess_cfg=cfg["preprocess"],
-        max_rows=mr_sa
-    )
-    Xtr_s, ytr_s, Xval_s, yval_s = sa_ds.split_tensors()
-    dl_sa = DataLoader(
-        TensorDataset(Xtr_s, ytr_s),
-        batch_size=cfg["train"]["batch_size"],
-        shuffle=True
-    )
-
-    # ---- Cyberbullying dataset ----
-    cb_csv = cfg["data"]["cyber_csv"]
-    mr_cb = cfg["data"].get("max_rows", {}).get("cyber", None)
-    cb_ds = CyberDataset(
-        cb_csv,
-        hash_dim=F_dim,
-        preprocess_cfg=cfg["preprocess"],
-        max_rows=mr_cb
-    )
-    Xtr_c, ytr_c, Xval_c, yval_c = cb_ds.split_tensors()
-
-    # Label distribution sanity check
+    # ---- Sanity prints (optional) ----
     print("SA train label counts:", dict(zip(*np.unique(ytr_s.numpy(), return_counts=True))))
     print("CB train label counts:", dict(zip(*np.unique(ytr_c.numpy(), return_counts=True))))
 
-    # Weighted loss for CB to handle imbalance
+    # ---- Losses ----
     counts = np.bincount(ytr_c.numpy())
-    w = 1.0 / np.maximum(counts, 1)
-    w = w * (len(counts) / w.sum())
-    w_cb = torch.tensor(w, dtype=torch.float32).to(device)
-
+    w = 1.0 / np.maximum(counts, 1); w = w * (len(counts) / w.sum())
+    w_cb = torch.tensor(w, dtype=torch.float32, device=device)
     ce_sa = nn.CrossEntropyLoss()
     ce_cb = nn.CrossEntropyLoss(weight=w_cb)
 
-    # DataLoaders (optionally swap dl_cb to a WeightedRandomSampler later)
-    dl_cb = DataLoader(
-        TensorDataset(Xtr_c, ytr_c),
-        batch_size=cfg["train"]["batch_size"],
-        shuffle=True
-    )
-
+    # ---- Optim & sched ----
     opt = torch.optim.Adam(model.parameters(), lr=cfg["train"]["lr"])
-    # Optional scheduler keyed to your early-stop signal
-    sched = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        opt, mode='max', factor=0.5, patience=2,
-    )
+    sched = torch.optim.lr_scheduler.ReduceLROnPlateau(opt, mode="max", factor=0.5, patience=2)
 
-    # training control
-    epochs = cfg["train"]["epochs"]
+    # ---- Early-stop controls ----
+    epochs   = cfg["train"]["epochs"]
     patience = int(cfg["train"].get("patience", 5))
-    min_delta = float(cfg["train"].get("min_delta", 0.0))
-    target = cfg["train"].get("early_stop_target", "cyber_f1")
+    min_delta= float(cfg["train"].get("min_delta", 0.0))
+    target   = cfg["train"].get("early_stop_target", "cyber_f1")
 
-    best = -float("inf")
-    bad = 0
-    best_state = None
+    best = -float("inf"); bad = 0; best_state = None
 
     # helper to cycle shorter loader
     def next_or_cycle(it, dl):
         try:
             return next(it), it
         except StopIteration:
-            it = iter(dl)
-            return next(it), it
+            it = iter(dl); return next(it), it
 
     for epoch in range(epochs):
         model.train()

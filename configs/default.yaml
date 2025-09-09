@@ -4,14 +4,18 @@ output_dir: runs/exp001
 # data
 
 data:
-  sentiment_csv: "data/imdb.csv" # text,label  (pos=1, neg=0 or whatever you have)
-  cyber_csv: "data/cyber.csv" # text,label  (e.g., 0..3 if severity; start with 0/1)
-  max_rows:
-    sentiment: 5000 # try 200 headline rows for a fast check
-    cyber: 5000
-  cyber_text_col: "tweet_text"
-  cyber_label_col: "cyberbullying_type"
-  cyber_binary: true
+  sentiment_csv: data/IMDB.csv
+  cyber_csv: data/cyber.csv
+  sentiment:
+    csv: path/to/sentiment.csv
+    hash_dim: 65536
+    max_rows: 5000 # optional
+    seq_len: 8 # NEW — how many chunks you split the hash vector into
+  cyber:
+    csv: path/to/cyber.csv
+    hash_dim: 65536
+    max_rows: 5000 # optional
+    seq_len: 8 # same T across tasks, so dimensions match
 
 datasets:
   imdb:
@@ -33,7 +37,6 @@ preprocess:
   remove_digits: false
   remove_special: false
   remove_short: 1 # drop tokens shorter than 3
-
   remove_stopwords: true
   stemmer: porter
 
@@ -73,7 +76,7 @@ model:
 quantum:
   enabled: true
   backend: default.qubit
-  n_qubits: 2
+  n_qubits: 4
   depth: 1
   shots: null
 
@@ -106,6 +109,7 @@ bwko:
 
   loss:
     lambda_s: 0.5
+    lambda_c: 0.5
 
     # log10_lr: [-5.0, -2.3]
     # dropout: [0.0, 0.5]
